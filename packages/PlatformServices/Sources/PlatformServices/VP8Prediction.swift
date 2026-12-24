@@ -65,7 +65,7 @@ struct VP8SmallEdges {
     @inline(__always) private static func blend(_ a: Int32, _ b: Int32, _ c: Int32) -> Int32 { (a &+ 2 &* b &+ c &+ 2) >> 2 }
     @inline(__always) private static func blend(_ a: Int32, _ b: Int32) -> Int32 { (a &+ b &+ 1) >> 1 }
 
-    func predictions(at index: Int) -> [VP8Block] {
+    func predict(at index: Int, into predictions: inout [VP8Block]) {
         typealias Row = VP8Block.Row
         let start = Self.starts[index]
         let (a, b, c, d) = (pixels[start], pixels[start + 1], pixels[start + 2], pixels[start + 3])
@@ -80,17 +80,15 @@ struct VP8SmallEdges {
         let (def, efg, fgh, ghh) = (Self.blend(d, e, f), Self.blend(e, f, g), Self.blend(f, g, h), Self.blend(g, h, h))
         let de = Self.blend(d, e)
         let (xi, ij, jk, kl) = (Self.blend(x, i), Self.blend(i, j), Self.blend(j, k), Self.blend(k, l))
-        return [
-            VP8Block(repeating: (a + b + c + d + i + j + k + l + 4) >> 3),
-            VP8Edges.gradient(above, before, x),
-            VP8Block(vertical, vertical, vertical, vertical),
-            VP8Block(Row(repeating: xij), Row(repeating: ijk), Row(repeating: jkl), Row(repeating: kll)),
-            VP8Block(Row(axi, xab, abc, bcd), Row(xij, axi, xab, abc), Row(ijk, xij, axi, xab), Row(jkl, ijk, xij, axi)),
-            VP8Block(Row(xa, ab, bc, cd), Row(axi, xab, abc, bcd), Row(xij, xa, ab, bc), Row(ijk, axi, xab, abc)),
-            VP8Block(Row(abc, bcd, cde, def), Row(bcd, cde, def, efg), Row(cde, def, efg, fgh), Row(def, efg, fgh, ghh)),
-            VP8Block(Row(ab, bc, cd, de), Row(abc, bcd, cde, def), Row(bc, cd, de, efg), Row(bcd, cde, def, fgh)),
-            VP8Block(Row(xi, axi, xab, abc), Row(ij, xij, xi, axi), Row(jk, ijk, ij, xij), Row(kl, jkl, jk, ijk)),
-            VP8Block(Row(ij, ijk, jk, jkl), Row(jk, jkl, kl, kll), Row(kl, kll, l, l), Row(repeating: l)),
-        ]
+        predictions[0] = VP8Block(repeating: (a + b + c + d + i + j + k + l + 4) >> 3)
+        predictions[1] = VP8Edges.gradient(above, before, x)
+        predictions[2] = VP8Block(vertical, vertical, vertical, vertical)
+        predictions[3] = VP8Block(Row(repeating: xij), Row(repeating: ijk), Row(repeating: jkl), Row(repeating: kll))
+        predictions[4] = VP8Block(Row(axi, xab, abc, bcd), Row(xij, axi, xab, abc), Row(ijk, xij, axi, xab), Row(jkl, ijk, xij, axi))
+        predictions[5] = VP8Block(Row(xa, ab, bc, cd), Row(axi, xab, abc, bcd), Row(xij, xa, ab, bc), Row(ijk, axi, xab, abc))
+        predictions[6] = VP8Block(Row(abc, bcd, cde, def), Row(bcd, cde, def, efg), Row(cde, def, efg, fgh), Row(def, efg, fgh, ghh))
+        predictions[7] = VP8Block(Row(ab, bc, cd, de), Row(abc, bcd, cde, def), Row(bc, cd, de, efg), Row(bcd, cde, def, fgh))
+        predictions[8] = VP8Block(Row(xi, axi, xab, abc), Row(ij, xij, xi, axi), Row(jk, ijk, ij, xij), Row(kl, jkl, jk, ijk))
+        predictions[9] = VP8Block(Row(ij, ijk, jk, jkl), Row(jk, jkl, kl, kll), Row(kl, kll, l, l), Row(repeating: l))
     }
 }

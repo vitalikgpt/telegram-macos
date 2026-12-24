@@ -53,9 +53,6 @@ struct WebPAlphaCoder {
 
     private static let longest = 4096
     private static let farthest = 1 << 20 - 120
-    private static let filters: [(_ left: Int, _ above: Int, _ corner: Int) -> Int] = [
-        { _, _, _ in 0 }, { left, _, _ in left }, { _, above, _ in above }, { max(0, min(255, $0 + $1 - $2)) },
-    ]
     private static let nearbyCodes: [UInt8] = {
         var codes = [UInt8](repeating: 0, count: 128)
         for (index, place) in WebPTables.nearbyDistances.enumerated() { codes[Int(place)] = UInt8(index + 1) }
@@ -81,26 +78,37 @@ struct WebPAlphaCoder {
 
     private static func apply(_ filter: Int, to alpha: [UInt8], width: Int) -> [UInt8] {
         guard filter > 0 else { return alpha }
-        let predict = filters[filter]
-        return alpha.indices.map { index in
-            let x = index % width, value = alpha[index]
-            if index < width { return x == 0 ? value : value &- alpha[index - 1] }
-            if x == 0 { return value &- alpha[index - width] }
-            return value &- UInt8(predict(Int(alpha[index - 1]), Int(alpha[index - width]), Int(alpha[index - width - 1])))
+        var filtered = alpha
+        for start in stride(from: 0, to: alpha.count, by: width) {
+            if start > 0 { filtered[start] = alpha[start] &- alpha[start - width] }
+            for index in start + 1 ..< start + width {
+                let value = alpha[index], left = alpha[index - 1]
+                switch filter {
+                case _ where start == 0, 1: filtered[index] = value &- left
+                case 2: filtered[index] = value &- alpha[index - width]
+                default: filtered[index] = value &- UInt8(gradient(Int(left), Int(alpha[index - width]), Int(alpha[index - width - 1])))
+                }
+            }
         }
+        return filtered
     }
 
+    @inline(__always) private static func gradient(_ left: Int, _ above: Int, _ corner: Int) -> Int { max(0, min(255, left + above - corner)) }
+
     private static func bestFilter(_ alpha: [UInt8], width: Int, height: Int) -> Int {
-        var used = [[Bool]](repeating: [Bool](repeating: false, count: 16), count: 4)
+        var used = [SIMD16<UInt8>](repeating: .zero, count: 4)
         for y in stride(from: 2, to: height - 1, by: 2) {
             var mean = Int(alpha[y * width])
             for index in stride(from: y * width + 2, to: (y + 1) * width - 1, by: 2) {
                 let value = Int(alpha[index]), left = Int(alpha[index - 1]), above = Int(alpha[index - width]), corner = Int(alpha[index - width - 1])
-                for filter in 0 ..< 4 { used[filter][abs(value - (filter == 0 ? mean : filters[filter](left, above, corner))) >> 4] = true }
+                used[0][abs(value - mean) >> 4] = 1
+                used[1][abs(value - left) >> 4] = 1
+                used[2][abs(value - above) >> 4] = 1
+                used[3][abs(value - gradient(left, above, corner)) >> 4] = 1
                 mean = (3 * mean + value + 2) >> 2
             }
         }
-        let scores = used.map { bins in bins.indices.reduce(0) { $0 + (bins[$1] ? $1 : 0) } }
+        let scores = used.map { bins in bins.indices.reduce(0) { $0 + (bins[$1] > 0 ? $1 : 0) } }
         return scores.indices.min { scores[$0] < scores[$1] } ?? 0
     }
 
@@ -115,9 +123,8 @@ struct WebPAlphaCoder {
             let bits = palette.count > 4 ? 4 : palette.count > 2 ? 2 : 1, perByte = 8 / bits, packedWidth = (width + perByte - 1) / perByte
             var places = [UInt8](repeating: 0, count: 256), packed = [UInt8](repeating: 0, count: packedWidth * (values.count / width))
             for (index, value) in palette.enumerated() { places[Int(value)] = UInt8(index) }
-            for (index, value) in values.enumerated() {
-                let x = index % width
-                packed[index / width * packedWidth + x / perByte] |= places[Int(value)] << UInt8(x % perByte * bits)
+            for y in 0 ..< values.count / width {
+                for x in 0 ..< width { packed[y * packedWidth + x / perByte] |= places[Int(values[y * width + x])] &<< UInt8(x % perByte * bits) }
             }
             writer.put(0, 1)
             write(tokens(packed, width: packedWidth), width: packedWidth, isWhole: true, to: &writer)
@@ -135,34 +142,38 @@ struct WebPAlphaCoder {
 
     private struct Matches {
         let distances: [Int]
-        private(set) var lengths: [UInt16]
+        private(set) var lengths: [SIMD8<UInt16>]
         private(set) var far: [Int32]
 
         init(_ values: [UInt8], width: Int) {
-            let count = values.count, places = count * 5
-            distances = [1, width, width + 1, max(1, width - 1)]
-            (lengths, far) = ([UInt16](repeating: 0, count: places), [Int32](repeating: 0, count: count))
-            for (place, distance) in distances.enumerated() where distance < count && distances.firstIndex(of: distance) == place {
-                var length: UInt16 = 0
-                for index in stride(from: count - 1, through: distance, by: -1) {
-                    length = values[index] == values[index - distance] ? min(UInt16(longest), length + 1) : 0
-                    lengths[index * 5 + place] = length
+            let count = values.count, distances = [1, width, width + 1, max(1, width - 1)]
+            self.distances = distances
+            (lengths, far) = ([SIMD8<UInt16>](repeating: .zero, count: count), [Int32](repeating: 0, count: count))
+            let words = Self.words(values), first = distances.indices.map { distances.firstIndex(of: distances[$0]) == $0 ? distances[$0] : count }
+            let (left, above, corner, right) = (first[0], first[1], first[2], first[3])
+            var runs = (UInt16(0), UInt16(0), UInt16(0), UInt16(0))
+            for index in stride(from: count - 1, through: 0, by: -1) {
+                let value = values[index]
+                @inline(__always) func extend(_ run: UInt16, _ distance: Int) -> UInt16 {
+                    index >= distance && values[index - distance] == value ? min(UInt16(longest), run &+ 1) : 0
                 }
+                runs = (extend(runs.0, left), extend(runs.1, above), extend(runs.2, corner), extend(runs.3, right))
+                lengths[index] = SIMD8(runs.0, runs.1, runs.2, runs.3, 0, 0, 0, 0)
             }
             var heads = [Int32](repeating: -1, count: 1 << 14), previous = [Int32](repeating: -1, count: count)
             for index in stride(from: 0, through: count - 4, by: 1) {
-                let word = UInt32(values[index]) | UInt32(values[index + 1]) << 8 | UInt32(values[index + 2]) << 16 | UInt32(values[index + 3]) << 24
-                let slot = Int((word &* 0x9E37_79B1) >> 18), limit = min(256, count - index), place = index * 5
+                let word = UInt32(truncatingIfNeeded: words[index]), slot = Int((word &* 0x9E37_79B1) >> 18), limit = min(256, count - index)
+                let near = lengths[index]
                 var candidate = Int(heads[slot]), steps = 0
-                var best = max(3, Int(max(lengths[place], lengths[place + 1], lengths[place + 2], lengths[place + 3])))
+                var best = max(3, Int(max(max(near[0], near[1]), max(near[2], near[3]))))
                 (previous[index], heads[slot]) = (heads[slot], Int32(index))
                 while candidate >= 0, index - candidate <= farthest, steps < 8, best < limit {
-                    if values[candidate + best] == values[index + best], values[candidate] == values[index] {
-                        var length = 0
-                        while length < limit, values[candidate + length] == values[index + length] { length += 1 }
+                    let ends = words[candidate + best - 3] ^ words[index + best - 3]
+                    if UInt32(truncatingIfNeeded: ends) == 0, UInt32(truncatingIfNeeded: words[candidate]) == word {
+                        let length = Self.length(words, candidate, index, limit: limit)
                         if length > best {
                             best = length
-                            lengths[place + 4] = UInt16(length)
+                            lengths[index][4] = UInt16(length)
                             far[index] = Int32(index - candidate)
                         }
                     }
@@ -172,13 +183,33 @@ struct WebPAlphaCoder {
             }
         }
 
+        private static func words(_ values: [UInt8]) -> [UInt64] {
+            var words = [UInt64](repeating: 0, count: values.count), word: UInt64 = 0
+            for index in stride(from: values.count - 1, through: 0, by: -1) {
+                word = word << 8 | UInt64(values[index])
+                words[index] = word
+            }
+            return words
+        }
+
+        @inline(__always) private static func length(_ words: [UInt64], _ first: Int, _ second: Int, limit: Int) -> Int {
+            var length = 0
+            while length < limit {
+                let difference = words[first + length] ^ words[second + length]
+                guard difference == 0 else { return min(limit, length + difference.trailingZeroBitCount / 8) }
+                length += 8
+            }
+            return limit
+        }
+
         func distance(_ place: Int, at index: Int) -> Int { place < 4 ? distances[place] : Int(far[index]) }
 
         func greedyTokens(_ values: [UInt8]) -> [Token] {
             var tokens = [Token](), index = 0
             while index < values.count {
                 var best = (length: 2, place: 0)
-                for place in 0 ..< 5 where Int(lengths[index * 5 + place]) > best.length { best = (Int(lengths[index * 5 + place]), place) }
+                let found = lengths[index]
+                for place in 0 ..< 5 where Int(found[place]) > best.length { best = (Int(found[place]), place) }
                 let isCopy = best.length > 2
                 tokens.append(isCopy ? .copy(length: best.length, distance: distance(best.place, at: index)) : .literal(values[index]))
                 index += isCopy ? best.length : 1
@@ -217,29 +248,38 @@ struct WebPAlphaCoder {
         }
     }
 
+    private struct Node {
+        var total: Float
+        var step: Int32
+        var place: Int32
+    }
+
     private static func cheapestTokens(_ values: [UInt8], width: Int, _ matches: Matches, _ prices: Prices) -> [Token] {
         let count = values.count, nearbyPrices = matches.distances.map { prices.price(distance: $0, width: width) }
-        var totals = [Float](repeating: .infinity, count: count + 1), steps = [Int32](repeating: 1, count: count + 1), places = [Int8](repeating: -1, count: count + 1)
-        totals[0] = 0
+        let wholePrices = [0] + (1 ... longest).map { prices.price(length: $0) }
+        var nodes = [Node](repeating: Node(total: .infinity, step: 1, place: -1), count: count + 1), last = SIMD8<UInt16>.zero
+        var far = (distance: Int32(0), price: Float(0))
+        nodes[0].total = 0
         for index in 0 ..< count {
-            let total = totals[index], literal = total + prices.literals[Int(values[index])]
-            if literal < totals[index + 1] { (totals[index + 1], steps[index + 1], places[index + 1]) = (literal, 1, -1) }
-            for place in 0 ..< 5 {
-                let length = Int(matches.lengths[index * 5 + place])
+            let total = nodes[index].total, literal = total + prices.literals[Int(values[index])], found = matches.lengths[index]
+            if literal < nodes[index + 1].total { nodes[index + 1] = Node(total: literal, step: 1, place: -1) }
+            for place in 0 ..< 5 where found != .zero {
+                let length = Int(found[place])
                 guard length > 1 else { continue }
-                let start = total + (place < 4 ? nearbyPrices[place] : prices.price(distance: Int(matches.far[index]), width: width))
-                let whole = start + prices.price(length: length)
-                if whole < totals[index + length] { (totals[index + length], steps[index + length], places[index + length]) = (whole, Int32(length), Int8(place)) }
-                guard index == 0 || Int(matches.lengths[index * 5 + place - 5]) < length else { continue }
+                if place == 4, far.distance != matches.far[index] { far = (matches.far[index], prices.price(distance: Int(matches.far[index]), width: width)) }
+                let start = total + (place < 4 ? nearbyPrices[place] : far.price), whole = start + wholePrices[length]
+                if whole < nodes[index + length].total { nodes[index + length] = Node(total: whole, step: Int32(length), place: Int32(place)) }
+                guard last[place] < found[place] else { continue }
                 for (part, price) in prices.lengths {
                     guard part < length else { break }
-                    if part > 1, start + price < totals[index + part] { (totals[index + part], steps[index + part], places[index + part]) = (start + price, Int32(part), Int8(place)) }
+                    if part > 1, start + price < nodes[index + part].total { nodes[index + part] = Node(total: start + price, step: Int32(part), place: Int32(place)) }
                 }
             }
+            last = found
         }
         var tokens = [Token](), index = count
         while index > 0 {
-            let length = Int(steps[index]), place = Int(places[index])
+            let length = Int(nodes[index].step), place = Int(nodes[index].place)
             index -= length
             tokens.append(place < 0 ? .literal(values[index]) : .copy(length: length, distance: matches.distance(place, at: index)))
         }

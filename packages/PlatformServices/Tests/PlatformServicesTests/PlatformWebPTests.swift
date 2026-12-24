@@ -65,6 +65,10 @@ final class PlatformWebPTests: XCTestCase {
             (64, 64, .whole, 100, 0xA8B5_DE98_1D2A_1840, nil),
             (90, 60, .sharp, 50, 0xE970_7367_F255_0599, 0x6D62_189C_BC37_4E2D),
             (90, 60, .whole, 0, 0x6435_7A19_214E_6860, nil),
+            (240, 200, .soft, 80, 0x992E_7F94_5DE0_3DF5, 0x642D_8B0E_D68D_F3A4),
+            (240, 200, .steps, 80, 0xC559_B181_3737_CF6E, 0x83B6_1FA1_235A_CD6F),
+            (240, 200, .noisy, 30, 0x097F_C28A_6733_5086, 0xE75F_2B6B_B5F4_F0F3),
+            (201, 187, .sharp, 95, 0xA305_782D_B9EE_0CB8, 0xB29A_58AB_6D97_DA62),
         ]
         for (width, height, cut, quality, picture, alpha) in cases {
             let file = try XCTUnwrap(PlatformWebP.encode(width: width, height: height, pixels: pixels(width, height, cut), quality: quality))

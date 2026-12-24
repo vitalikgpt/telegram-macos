@@ -18,16 +18,25 @@ struct WebPPlanes {
         luma = [UInt8](repeating: 0, count: width * height)
         blue = [UInt8](repeating: 0, count: chromaCount)
         red = blue
-        for index in luma.indices {
-            let (r, g, b) = (Int(pixels[index * 4]), Int(pixels[index * 4 + 1]), Int(pixels[index * 4 + 2]))
-            luma[index] = UInt8((16839 * r + 33059 * g + 6420 * b + 1 << 15 + 16 << 16) >> 16)
-        }
-        let opacity = luma.indices.map { pixels[$0 * 4 + 3] }
-        let isTransparent = opacity.contains { $0 != 255 }
+        var opacity = [UInt8](repeating: 255, count: width * height), least: UInt8 = 255
+        Self.split(pixels, &luma, &opacity, &least)
+        let isTransparent = least != 255
         averageColors(pixels)
         if isTransparent {
             alpha = opacity
             flattenTransparentAreas(opacity)
+        }
+    }
+
+    private static func split(_ pixels: [UInt8], _ luma: inout [UInt8], _ opacity: inout [UInt8], _ least: inout UInt8) {
+        let count = luma.count
+        precondition(pixels.count == count * 4 && opacity.count == count)
+        for index in 0 ..< count {
+            let r = Int32(pixels[index &* 4]), g = Int32(pixels[index &* 4 &+ 1]), b = Int32(pixels[index &* 4 &+ 2]), alpha = pixels[index &* 4 &+ 3]
+            let bright: Int32 = 16839 &* r &+ 33059 &* g &+ 6420 &* b
+            luma[index] = UInt8(truncatingIfNeeded: (bright &+ 1_081_344) &>> 16)
+            opacity[index] = alpha
+            least = min(least, alpha)
         }
     }
 
