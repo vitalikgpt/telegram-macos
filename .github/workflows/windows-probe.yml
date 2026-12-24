@@ -1,0 +1,36 @@
+name: Round video probe
+on:
+  push:
+    branches: [windows-probe-round]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - run: |
+          swift --version
+          for config in debug release; do
+            code=0
+            extra=""; [ $config = release ] && extra="-Xswiftc -enable-testing"
+            swift test -c $config $extra --package-path packages/PlatformServices --scratch-path ../b-$config --filter 'PlatformServicesTests\.' > t.log 2>&1 || code=$?
+            grep -E 'error:|Test Case.*failed|Executed|Fatal|PortableVideoMessageRendererTests.*passed' t.log | sort | uniq | tail -60
+            echo "RESULT $config exit $code passed $(grep -cE 'Test Case .* passed' t.log)"
+            [ $code = 0 ] || { tail -40 t.log; exit 1; }
+          done
