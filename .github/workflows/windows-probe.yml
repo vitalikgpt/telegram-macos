@@ -18,7 +18,7 @@ jobs:
           persist-credentials: false
       - run: &script |
           swift --version
-          root=/tmp/b; [ "$RUNNER_OS" = Windows ] && root=/c/b
+          root=/tmp/b; [ "$RUNNER_OS" = Windows ] && root=C:/b
           swift run -c release --package-path probe-aac --scratch-path $root/f fuzz > f.log 2>&1 || true
           grep -E 'RESULT|error:|Fatal' f.log || tail -20 f.log
           failed=0
