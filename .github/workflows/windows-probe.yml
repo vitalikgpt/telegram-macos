@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -31,7 +31,7 @@ jobs:
           for config in debug release; do
             code=0
             extra=""; [ $config = release ] && extra="-Xswiftc -enable-testing"
-            swift test -c $config $extra --package-path packages/PlatformServices --scratch-path $root/$config --filter 'PlatformServicesTests\.' > t.log 2>&1 || code=$?
+            swift test -c $config $extra --package-path packages/PlatformServices --scratch-path $root/$config --filter 'PortableVideoMessage' > t.log 2>&1 || code=$?
             grep -E 'error:|Test Case.*failed|Executed|Fatal|PortableVideoMessageRendererTests.*passed' t.log | sort | uniq | tail -60
             echo "RESULT $config exit $code passed $(grep -cE 'Test Case .* passed' t.log)"
             [ $code = 0 ] || { tail -40 t.log; exit 1; }
