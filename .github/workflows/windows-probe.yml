@@ -1,7 +1,7 @@
-name: Windows probe
+name: Windows Localization probe
 on:
   push:
-    branches: [windows-probe]
+    branches: [windows-probe-localization]
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,10 @@ jobs:
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
+      - uses: actions/cache@v4
+        with:
+          path: C:\engine\cache
+          key: engine-cache-1
       - name: Sources
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
@@ -30,10 +34,7 @@ jobs:
       - name: Build and test
         run: |
           export TELEGRAM_ENGINE='C:\engine'
-          result=0
-          for p in NumberPluralization Strings Localization TelegramLinks DateUtils ThemeSettings InAppSettings TelegramMediaResources; do
-            [ -d packages/$p ] || { echo "RESULT $p absent"; continue; }
-            if swift test --package-path packages/$p --scratch-path /c/b/$p -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store > $p.log 2>&1; then echo "RESULT $p passed"; else echo "RESULT $p FAILED"; result=1; fi
-            grep -E 'error:|Executed|fatal' $p.log | sort -u | head -60
-          done
-          exit $result
+          flags="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store"
+          swift --version
+          time swift build --package-path packages/Localization --scratch-path /c/b/L $flags 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -150
+          time swift test --package-path packages/Localization --scratch-path /c/b/L $flags 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -400
