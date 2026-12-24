@@ -49,7 +49,11 @@ jobs:
           export TELEGRAM_ENGINE='C:\engine'
           export CLIENT_NATIVE_LIBRARY='C:\engine\native\target\release'
           export PATH="/c/engine/native/target/release:$PATH"
-          flags="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store"
-          swift --version
-          time swift build --package-path packages/Localization --scratch-path /c/b/L $flags 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -150
-          time swift test --package-path packages/Localization --scratch-path /c/b/L $flags 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -400
+          flags="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"
+          for p in NumberPluralization Localization; do
+            code=0
+            swift test --package-path packages/$p --scratch-path /c/b/$p $flags > $p.log 2>&1 || code=$?
+            grep -E 'error:|Test Case.*(failed|skipped)|Executed|Fatal|crash' $p.log | sort | uniq -c | head -150
+            echo "RESULT $p exit $code, passed cases: $(grep -cE "Test Case .* passed" $p.log)"
+            grep -qE "Test Case .* passed" $p.log || { tail -60 $p.log; exit 1; }
+          done
