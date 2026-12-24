@@ -20,7 +20,8 @@ jobs:
         with:
           swift-version: swift-6.4.4-release
           swift-build: 6.4.4-RELEASE
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: engine
         with:
           path: C:\engine\cache
           key: engine-cache-1
@@ -31,9 +32,23 @@ jobs:
           git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
           git -C submodules/telegram-ios submodule update --init -- third-party/mtproto-engine
           python -B tools/portable-client/stage.py --engine 'C:\engine'
+          ls 'C:\engine' 'C:\engine\native'
+      - uses: actions/cache/save@v4
+        if: steps.engine.outputs.cache-hit != 'true'
+        with:
+          path: C:\engine\cache
+          key: engine-cache-1
+      - name: Rust library
+        run: |
+          cd 'C:\engine'
+          rustc --version
+          cargo build --release --manifest-path native/Cargo.toml 2>&1 | tail -15
+          ls native/target/release
       - name: Build and test
         run: |
           export TELEGRAM_ENGINE='C:\engine'
+          export CLIENT_NATIVE_LIBRARY='C:\engine\native\target\release'
+          export PATH="/c/engine/native/target/release:$PATH"
           flags="-Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store"
           swift --version
           time swift build --package-path packages/Localization --scratch-path /c/b/L $flags 2>&1 | grep -vE '^\[[0-9]+/[0-9]+\]' | tail -150
