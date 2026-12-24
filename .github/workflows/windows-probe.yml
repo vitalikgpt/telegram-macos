@@ -1,0 +1,39 @@
+name: Windows probe
+on:
+  push:
+    branches: [windows-probe]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.4-release
+          swift-build: 6.4.4-RELEASE
+      - name: Sources
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 -- packages/Loom
+          git clone -q --filter=blob:none --single-branch --branch loom-macos-pin https://github.com/TelegramMessenger/Telegram-iOS.git submodules/telegram-ios
+          git -C submodules/telegram-ios submodule update --init -- third-party/mtproto-engine
+          python -B tools/portable-client/stage.py --engine 'C:\engine'
+      - name: Build and test
+        run: |
+          export TELEGRAM_ENGINE='C:\engine'
+          result=0
+          for p in NumberPluralization Strings Localization TelegramLinks DateUtils ThemeSettings InAppSettings TelegramMediaResources; do
+            [ -d packages/$p ] || { echo "RESULT $p absent"; continue; }
+            if swift test --package-path packages/$p --scratch-path /c/b/$p -Xcxx -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH --disable-index-store > $p.log 2>&1; then echo "RESULT $p passed"; else echo "RESULT $p FAILED"; result=1; fi
+            grep -E 'error:|Executed|fatal' $p.log | sort -u | head -60
+          done
+          exit $result
