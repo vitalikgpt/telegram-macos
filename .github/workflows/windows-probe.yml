@@ -1,0 +1,50 @@
+name: AAC probe
+on:
+  push:
+    branches: [windows-probe-aac]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    container: swift:6.2.3-noble
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: &script |
+          swift --version
+          root=/tmp/b; [ "$RUNNER_OS" = Windows ] && root=/c/b
+          swift run -c release --package-path probe-aac --scratch-path $root/f fuzz > f.log 2>&1 || true
+          grep -E 'RESULT|error:|Fatal' f.log || tail -20 f.log
+          failed=0
+          for config in debug release; do
+            code=0
+            extra=""; [ $config = release ] && extra="-Xswiftc -enable-testing"
+            filter='AAC|MediaExport'; [ "$RUNNER_OS$config" = Linuxdebug ] && filter='PlatformServicesTests\.'
+            swift test -c $config $extra --package-path packages/PlatformServices --scratch-path $root/$config --filter "$filter" > t.log 2>&1 || code=$?
+            grep -E 'error:|Test Case.*failed|Fatal' t.log | sort -u | head -40 || true
+            echo "RESULT $config exit $code passed $(grep -cE "Test Case .* passed" t.log || true)"
+            [ $code = 0 ] || { tail -30 t.log; failed=1; }
+          done
+          exit $failed
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.2.3-release
+          swift-build: 6.2.3-RELEASE
+      - run: *script
