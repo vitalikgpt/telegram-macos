@@ -22,10 +22,10 @@ jobs:
           swift --version
           code=0
           swift build --package-path packages/PlatformServices --scratch-path /tmp/b --target PlatformServices -Xswiftc -Xfrontend -Xswiftc -warn-long-expression-type-checking=100 > b.log 2>&1 || code=$?
-          grep -E 'error:|PortableVideoMessageRenderer.*took' b.log | sort -u | head -20
+          grep -E 'error:|PortableVideoMessageRenderer.*took' b.log | sort -u | head -20 || true
           echo "RESULT video build exit $code"
           code=0
           swift test --package-path packages/PlatformServices --scratch-path /tmp/b --filter 'PlatformServicesTests\.' > t.log 2>&1 || code=$?
-          grep -E 'error:|Test Case.*failed' t.log | sort -u | head -20
-          echo "RESULT tests exit $code passed $(grep -cE 'Test Case .* passed' t.log)"
+          grep -E 'error:|Test Case.*failed' t.log | sort -u | head -20 || true
+          echo "RESULT tests exit $code passed $(grep -cE "Test Case .* passed" t.log || true)"
           exit $code
