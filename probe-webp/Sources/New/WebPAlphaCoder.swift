@@ -52,6 +52,7 @@ struct WebPAlphaCoder {
     }
 
     private static let longest = 4096
+    private static let searches = 8
     private static let farthest = 1 << 20 - 120
     private static let nearbyCodes: [UInt8] = {
         var codes = [UInt8](repeating: 0, count: 128)
@@ -177,7 +178,8 @@ struct WebPAlphaCoder {
                 var candidate = Int(heads[slot]), steps = 0
                 var best = max(3, Int(lengths[index].nearest))
                 (previous[index], heads[slot]) = (heads[slot], Int32(index))
-                while candidate >= 0, index - candidate <= farthest, steps < 8, best < limit {
+                if index >= searches, lengths[index].left > 3, lengths[index - searches + 1].left >= searches { continue }
+                while candidate >= 0, index - candidate <= farthest, steps < searches, best < limit {
                     let ends = words[candidate + best - 3] ^ words[index + best - 3]
                     if UInt32(truncatingIfNeeded: ends) == 0, UInt32(truncatingIfNeeded: words[candidate]) == word {
                         let length = Self.length(words, candidate, index, limit: limit)

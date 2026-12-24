@@ -30,6 +30,6 @@ let args = ["fuzz", ProcessInfo.processInfo.environment["FUZZ"] ?? "90"]
 if args.contains("fuzz") { var r = Random(s: UInt64(Date().timeIntervalSince1970 * 1e6) | 1), n = 0, bad = 0, area = 0; let end = Date().addingTimeInterval(Double(args.last!)!)
   while Date() < end { let w = 1 + r.below(90), h = 1 + r.below(90), k = r.below(6), base = r.below(256), amp = 1 + r.below(255), clear = r.below(3); var p = [UInt8](repeating: 255, count: w * h * 4)
     for y in 0..<h { for x in 0..<w { let i = (y * w + x) * 4; for c in 0..<3 { let v: Int; switch k { case 0: v = r.below(256); case 1: v = base; case 2: v = x * amp / w + y * c * 2; case 3: v = (x / 7 + y / 5) % 2 * amp; case 4: v = base + r.below(amp); default: v = (x * x + y * y) / (1 + amp) }; p[i + c] = UInt8(truncatingIfNeeded: v) }
-      if clear == 1 { p[i + 3] = (x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < w * h / 6 ? 255 : 0 } else if clear == 2 { p[i + 3] = UInt8(r.below(256)) } } }
+      if clear == 1 { p[i + 3] = (x - w / 2) * (x - w / 2) + (y - h / 2) * (y - h / 2) < w * h / 6 ? 255 : 0 } else if clear == 2 { p[i + 3] = k < 3 ? UInt8(r.below(256)) : r.below(60) == 0 || i < 4 ? UInt8(r.below(20) * 13) : p[i - 1] } } }
     let q = Float([0, 1, 10, 30, 50, 75, 80, 90, 95, 98, 99, 100][r.below(12)]); n += 1; area += w * h; if Old.Api.vp8(w, h, p, q) != New.Api.vp8(w, h, p, q) || Old.Api.alpha(w, h, p) != New.Api.alpha(w, h, p) { bad += 1 } }
   print("RESULT random pictures \(n) pixels \(area) different \(bad)") }
