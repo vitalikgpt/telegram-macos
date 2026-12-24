@@ -1,4 +1,4 @@
-name: WebP probe
+name: WebP profile
 on:
   push:
     branches: [windows-probe-webp]
@@ -8,7 +8,7 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     container: swift:6.2.3-noble
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -16,35 +16,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: &script |
-          swift --version
-          root=/tmp/b; [ "$RUNNER_OS" = Windows ] && root=C:/b
-          swift run -c release --package-path probe-webp --scratch-path fz fuzz > f.log 2>&1 || true
-          grep -E 'RESULT|error:|Fatal' f.log || tail -20 f.log
-          failed=0
-          for config in debug release; do
-            code=0
-            extra=""; [ $config = release ] && extra="-Xswiftc -enable-testing"
-            filter='WebP|Deflate'; [ "$RUNNER_OS$config" = Linuxdebug ] && filter='PlatformServicesTests\.'
-            swift test -c $config $extra --package-path packages/PlatformServices --scratch-path $root/$config --filter "$filter" > t.log 2>&1 || code=$?
-            grep -E 'error:|Test Case.*failed|Fatal' t.log | sort -u | head -40 || true
-            echo "RESULT $config exit $code passed $(grep -cE "Test Case .* passed" t.log || true)"
-            [ $code = 0 ] || { tail -30 t.log; failed=1; }
-          done
-          exit $failed
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - run: git config --global core.longpaths true
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
-        with:
-          swift-version: swift-6.2.3-release
-          swift-build: 6.2.3-RELEASE
-      - run: *script
+      - run: |
+          (apt-get update && apt-get install -y valgrind) > /dev/null 2>&1
+          swift build -c release -Xswiftc -g --package-path probe-webp --scratch-path /tmp/f 2>&1 | tail -2
+          FUZZ=5 /tmp/f/release/fuzz
+          valgrind --tool=callgrind --dump-instr=no --callgrind-out-file=/tmp/c.out /tmp/f/release/fuzz once 2>&1 | tail -3
+          callgrind_annotate --auto=no /tmp/c.out | swift demangle --simplified | head -50 | cut -c1-220 | sed 's/^/FUNC /'
+          callgrind_annotate --auto=yes /tmp/c.out probe-webp/Sources/New/WebPAlphaCoder.swift 2>/dev/null | grep -E '^ *[0-9][0-9,]{7,} ' | sort -t, -k1 | cut -c1-200 | sed 's/^/LINE /' | head -80

@@ -13,12 +13,20 @@ func sticker(_ kind: Int) -> [UInt8] {
     } }
     return p
 }
+if CommandLine.arguments.contains("once") { let p = sticker(1); for _ in 0 ..< 3 { _ = New.Api.whole(512, 512, p, 80) }; exit(0) }
 for (name, kind) in [("opaque", 0), ("sticker 1", 1), ("sticker 2", 2)] {
     let p = sticker(kind); var a: [Double] = [], b = a, x: [UInt8] = [], y = x
     for i in 0 ..< 15 { let o = { x = Old.Api.whole(512, 512, p, 80) }, w = { y = New.Api.whole(512, 512, p, 80) }; if i % 2 == 0 { a.append(one(o)); b.append(one(w)) } else { b.append(one(w)); a.append(one(o)) } }
     print("RESULT \(name) ms \(med(a)) -> \(med(b)) bytes \(x.count) same \(x == y)")
 }
-let args = ["fuzz", "90"]
+do {
+    let p = sticker(1)
+    func part(_ n: String, _ o: () -> [UInt8], _ w: () -> [UInt8]) { var a: [Double] = [], b = a, x: [UInt8] = [], y = x; for _ in 0 ..< 15 { a.append(one { x = o() }); b.append(one { y = w() }) }; print("RESULT part \(n) \(med(a)) -> \(med(b)) same \(x == y)") }
+    part("vp8+planes", { Old.Api.vp8(512, 512, p, 80) }, { New.Api.vp8(512, 512, p, 80) })
+    part("alpha+planes", { Old.Api.alpha(512, 512, p) }, { New.Api.alpha(512, 512, p) })
+    part("planes", { [UInt8(Old.Api.planes(512, 512, p))] }, { [UInt8(New.Api.planes(512, 512, p))] })
+}
+let args = ["fuzz", ProcessInfo.processInfo.environment["FUZZ"] ?? "90"]
 if args.contains("fuzz") { var r = Random(s: UInt64(Date().timeIntervalSince1970 * 1e6) | 1), n = 0, bad = 0, area = 0; let end = Date().addingTimeInterval(Double(args.last!)!)
   while Date() < end { let w = 1 + r.below(90), h = 1 + r.below(90), k = r.below(6), base = r.below(256), amp = 1 + r.below(255), clear = r.below(3); var p = [UInt8](repeating: 255, count: w * h * 4)
     for y in 0..<h { for x in 0..<w { let i = (y * w + x) * 4; for c in 0..<3 { let v: Int; switch k { case 0: v = r.below(256); case 1: v = base; case 2: v = x * amp / w + y * c * 2; case 3: v = (x / 7 + y / 5) % 2 * amp; case 4: v = base + r.below(amp); default: v = (x * x + y * y) / (1 + amp) }; p[i + c] = UInt8(truncatingIfNeeded: v) }
